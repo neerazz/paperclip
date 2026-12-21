@@ -637,6 +637,24 @@ describe("grok_local execute", () => {
       expect(seenEnv.GROK_HOME).toBe(companyHome);
     });
 
+    it("keeps the agent's configured GROK_HOME when the company home has usable auth", async () => {
+      const companyHome = resolveManagedGrokHomeDir(process.env, "company-1");
+      await fs.mkdir(companyHome, { recursive: true });
+      await fs.writeFile(
+        path.join(companyHome, "auth.json"),
+        grokAuth({ key: "company-key", expiresAt: NEWER_EXPIRY }),
+        "utf8",
+      );
+      const agentHome = await makeTempRoot();
+      const ctx = await makeCtx("run-configured-home-over-company", await makeTempRoot());
+      ctx.config.env = { GROK_HOME: agentHome };
+      runProcessMock.mockResolvedValue(makeSuccessfulRunResult());
+
+      await execute(ctx);
+
+      expect(runProcessMock.mock.calls[0][4].env.GROK_HOME).toBe(agentHome);
+    });
+
     it.each(["{invalid", "{}", JSON.stringify({ [GROK_IDENTITY]: { key: "incomplete" } })])(
       "uses host login when company auth is unusable (%s)",
       async (contents) => {

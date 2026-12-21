@@ -385,10 +385,11 @@ async function executeTurn(ctx: AdapterExecutionContext): Promise<AdapterExecuti
       "XAI_API_KEY",
     );
     if (isGrokSubscriptionMode && !useSshHostAuth) {
+      const configuredGrokHome = typeof envConfig.GROK_HOME === "string" && envConfig.GROK_HOME.trim().length > 0;
       const pinManagedHome =
         executionTargetIsRemote ||
         Boolean(config.managedAiConnection) ||
-        (hostGrokHome.length > 0 && await grokHomeHasUsableAuth(hostGrokHome));
+        (!configuredGrokHome && hostGrokHome.length > 0 && await grokHomeHasUsableAuth(hostGrokHome));
       if (pinManagedHome) {
         env.GROK_HOME = hostGrokHome;
       }
