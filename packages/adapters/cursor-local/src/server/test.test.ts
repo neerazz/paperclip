@@ -94,6 +94,43 @@ exit 7
     }
   });
 
+  it("passes the probe for a unified CLI that pretty-prints json output and keeps its login outside cli-config.json", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-cursor-unified-"));
+    const command = path.join(root, "agent");
+    await fs.writeFile(command, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'grok 2.0.25 (fixture) [unified]'
+  exit 0
+fi
+case " $* " in
+  *" --output-format json "*)
+    printf '%s\\n' '{' '  "type": "result",' '  "subtype": "success",' '  "is_error": false,' '  "result": "Hello."' '}'
+    ;;
+  *)
+    printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello."}]},"session_id":"s-1"}'
+    printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"Hello.","session_id":"s-1"}'
+    ;;
+esac
+`, { mode: 0o755 });
+    const previousKey = process.env.CURSOR_API_KEY;
+    delete process.env.CURSOR_API_KEY;
+    try {
+      const result = await testEnvironment({
+        companyId: "company-1", adapterType: "cursor",
+        config: { command: "agent", cwd: root, env: { PATH: `${root}${path.delimiter}${process.env.PATH ?? ""}`, CURSOR_HOME: root } },
+      });
+      expect(result.status).toBe("pass");
+      expect(result.checks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: "cursor_hello_probe_passed", detail: "Hello." }),
+        expect.objectContaining({ code: "cursor_auth_verified_by_probe", level: "info" }),
+      ]));
+      expect(result.checks.some((check) => check.code === "cursor_api_key_missing")).toBe(false);
+    } finally {
+      if (previousKey !== undefined) process.env.CURSOR_API_KEY = previousKey;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("re-resolves the installed agent under ~/.cursor/bin and verifies --version before the hello probe", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "paperclip-cursor-envtest-"));
     const homeDir = path.join(root, "home");

@@ -293,7 +293,7 @@ export async function testEnvironment(
         return asStringArray(config.args);
       })();
       const autoTrustEnabled = !hasCursorTrustBypassArg(extraArgs);
-      const args = ["-p", "--mode", "ask", "--output-format", "json", "--workspace", cwd];
+      const args = ["-p", "--mode", "ask", "--output-format", "stream-json", "--workspace", cwd];
       if (model) args.push("--model", model);
       if (autoTrustEnabled) args.push("--yolo");
       if (extraArgs.length > 0) args.push(...extraArgs);
@@ -327,11 +327,19 @@ export async function testEnvironment(
           code: "cursor_hello_probe_timed_out",
           level: "warn",
           message: "Cursor hello probe timed out.",
-          hint: "Retry the probe. If this persists, verify `agent -p --mode ask --output-format json \"Respond with hello.\"` manually.",
+          hint: "Retry the probe. If this persists, verify `agent -p --mode ask --output-format stream-json \"Respond with hello.\"` manually.",
         });
       } else if ((probe.exitCode ?? 1) === 0) {
         const summary = parsed.summary.trim();
         const hasHello = /\bhello\b/i.test(summary);
+        const missingAuthIndex = hasHello ? checks.findIndex((check) => check.code === "cursor_api_key_missing") : -1;
+        if (missingAuthIndex >= 0) {
+          checks[missingAuthIndex] = {
+            code: "cursor_auth_verified_by_probe",
+            level: "info",
+            message: "Cursor authentication verified by the hello probe.",
+          };
+        }
         checks.push({
           code: hasHello ? "cursor_hello_probe_passed" : "cursor_hello_probe_unexpected_output",
           level: hasHello ? "info" : "warn",
@@ -342,7 +350,7 @@ export async function testEnvironment(
           ...(hasHello
             ? {}
             : {
-                hint: "Try `agent -p --mode ask --output-format json \"Respond with hello.\"` manually to inspect full output.",
+                hint: "Try `agent -p --mode ask --output-format stream-json \"Respond with hello.\"` manually to inspect full output.",
               }),
         });
       } else if (CURSOR_AUTH_REQUIRED_RE.test(authEvidence)) {
@@ -359,7 +367,7 @@ export async function testEnvironment(
           level: "error",
           message: "Cursor hello probe failed.",
           ...(detail ? { detail } : {}),
-          hint: "Run `agent -p --mode ask --output-format json \"Respond with hello.\"` manually in this working directory to debug.",
+          hint: "Run `agent -p --mode ask --output-format stream-json \"Respond with hello.\"` manually in this working directory to debug.",
         });
       }
     }
