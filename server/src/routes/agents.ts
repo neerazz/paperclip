@@ -3212,10 +3212,21 @@ function inlineAgentFileMimeType(filename: string): string | null {
     };
   }
 
+  function restoreRedactedConfigValue(requested: unknown, existing: unknown): unknown {
+    if (requested === REDACTED_EVENT_VALUE) return existing === undefined ? requested : existing;
+    const requestedRecord = asRecord(requested);
+    const existingRecord = asRecord(existing);
+    if (!requestedRecord || !existingRecord) return requested;
+    return Object.fromEntries(Object.entries(requestedRecord).map(([key, value]) =>
+      [key, restoreRedactedConfigValue(value, existingRecord[key])]));
+  }
+
   function restoreRedactedAgentEnv(
     requestedConfig: Record<string, unknown>,
     existingConfig: Record<string, unknown>,
   ): Record<string, unknown> {
+    requestedConfig = Object.fromEntries(Object.entries(requestedConfig).map(([key, value]) =>
+      [key, key === "env" ? value : restoreRedactedConfigValue(value, existingConfig[key])]));
     const requestedEnv = asRecord(requestedConfig.env);
     const existingEnv = asRecord(existingConfig.env);
     if (!requestedEnv || !existingEnv) return requestedConfig;

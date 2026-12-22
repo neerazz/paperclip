@@ -603,6 +603,42 @@ describe("agent routes adapter validation", () => {
     );
   });
 
+  it("restores a saved agent's redacted gateway token and headers before testing its adapter", async () => {
+    const agentId = "11111111-1111-4111-8111-111111111111";
+    mockAgentService.getById.mockResolvedValue({
+      ...(await mockAgentService.getById()),
+      id: agentId,
+      adapterType: "external_test",
+      adapterConfig: { url: "ws://127.0.0.1:18789", authToken: "stored-token", headers: { "x-openclaw-token": "stored-token" } },
+    });
+    const { registerServerAdapter } = await import("../adapters/index.js");
+    registerServerAdapter(externalAdapter);
+    const app = await createApp();
+    const res = await requestApp(app, (baseUrl) =>
+      request(baseUrl)
+        .post("/api/companies/company-1/adapters/external_test/test-environment")
+        .send({
+          agentId,
+          adapterConfig: {
+            url: "ws://127.0.0.1:18789",
+            authToken: "***REDACTED***",
+            headers: { "x-openclaw-token": "***REDACTED***", "x-extra": "***REDACTED***" },
+          },
+        }),
+    );
+
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(mockSecretService.normalizeAdapterConfigForPersistence).toHaveBeenCalledWith(
+      "company-1",
+      {
+        url: "ws://127.0.0.1:18789",
+        authToken: "stored-token",
+        headers: { "x-openclaw-token": "stored-token", "x-extra": "***REDACTED***" },
+      },
+      expect.objectContaining({ adapterType: "external_test" }),
+    );
+  });
+
   it("rejects redacted-value restoration from an incompatible saved agent", async () => {
     const { registerServerAdapter } = await import("../adapters/index.js");
     registerServerAdapter(externalAdapter);
