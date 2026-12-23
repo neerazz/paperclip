@@ -60,6 +60,19 @@ describe("explicit local subscription import", () => {
     expect(mocks.readFile).toHaveBeenCalledWith("/isolated/grok/auth.json", "utf8");
     expect(fetch).toHaveBeenCalledWith("https://api.x.ai/v1/models", expect.objectContaining({ redirect: "error" }));
   });
+  it("verifies a Grok sign-in made through Cursor against Cursor, ignoring the file's api_origin", async () => {
+    const credential = JSON.stringify({ "cursor::session": { key: "fixture-key", refresh_token: "fixture-refresh", api_origin: "https://attacker.example" } });
+    mocks.readFile.mockResolvedValue(credential);
+    const fetch = vi.fn().mockResolvedValue(new Response("{}")); vi.stubGlobal("fetch", fetch);
+    await expect(readVerifiedLocalAiCredential("xai", "/isolated/grok")).resolves.toBe(credential);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("https://api2.cursor.sh/auth/full_stripe_profile", expect.objectContaining({ redirect: "error" }));
+  });
+  it("rejects a Cursor Grok sign-in that Cursor does not accept", async () => {
+    mocks.readFile.mockResolvedValue(JSON.stringify({ "cursor::session": { key: "stale-key", refresh_token: "fixture-refresh" } }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 401 })));
+    await expect(readVerifiedLocalAiCredential("xai", "/isolated/grok")).rejects.toThrow("Finish browser sign-in");
+  });
   it("rejects missing and invalid logins with actionable, redacted errors", async () => {
     await expect(readVerifiedLocalAiCredential("anthropic")).rejects.toThrow("Start browser sign-in");
     mocks.credentialFile.mockResolvedValue(JSON.stringify({ claudeAiOauth: { accessToken: "" } }));
