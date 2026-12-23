@@ -6,9 +6,10 @@ const fs = require("fs");
 // changes (new shape, renamed field), update both sites together.
 
 // Matches the composite `<issuer>::<uuid>` top-level key. See grok-home.ts
-// for the full rationale (the greedy `.+` backtracks to the last `::`).
+// for the full rationale (the greedy `.+` backtracks to the last `::`), and
+// for the Cursor sign-in key `cursor::session`.
 const GROK_IDENTITY_KEY_RE =
-  /^.+::[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  /^(?:.+::[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|cursor::session)$/;
 
 // Parses one already-decoded JSON value into `{ kind: "unusable" }` or
 // `{ kind: "usable", identityKey, expiresAtRaw }`. `expiresAtRaw` is the raw,

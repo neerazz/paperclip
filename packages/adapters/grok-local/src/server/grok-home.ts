@@ -49,9 +49,10 @@ export const GROK_SYNC_ALLOWLIST = ["auth.json"] as const;
 // non-empty string — an OIDC issuer URL such as `https://issuer.x.ai` holds
 // colons of its own — so this anchors on the LAST `::` before a standard
 // 8-4-4-4-12 hex UUID at the end of the string (the greedy `.+` backtracks
-// to that last separator).
+// to that last separator). Grok CLI 2.x stores a sign-in made through
+// cursor.com under the fixed key `cursor::session`, which is accepted too.
 const GROK_IDENTITY_KEY_RE =
-  /^.+::[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  /^(?:.+::[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|cursor::session)$/;
 
 function nonEmpty(value: string | undefined): string | null {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;

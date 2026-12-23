@@ -8,6 +8,9 @@ import type { AiProvider } from "@paperclipai/shared";
 import { unprocessable } from "../errors.js";
 import { verifyAntigravityCredential } from "../vendor/paperclip-runner/index.js";
 
+/** Top-level auth.json key Grok CLI 2.x writes for a cursor.com sign-in. */
+const CURSOR_GROK_IDENTITY_KEY = "cursor::session";
+
 export async function readVerifiedLocalAiCredentialDetails(provider: AiProvider, loginHome: string) {
   if (provider === "google") {
     try {
@@ -58,7 +61,13 @@ export async function readVerifiedLocalAiCredential(provider: AiProvider, loginH
     const raw = await fs.readFile(path.join(loginHome!, "auth.json"), "utf8");
     const payload = parseGrokAuthPayload(JSON.parse(raw));
     if (!payload || !hasUsableGrokAuthValue(payload.value)) throw new Error("Missing login");
-    const response = await fetch("https://api.x.ai/v1/models", {
+    // Grok CLI 2.x signs in through cursor.com. That token belongs to Cursor, so
+    // x.ai always rejects it; check it against its own fixed issuer instead.
+    // Never use the file's `api_origin`: it could redirect the credential.
+    const verificationUrl = payload.identityKey === CURSOR_GROK_IDENTITY_KEY
+      ? "https://api2.cursor.sh/auth/full_stripe_profile"
+      : "https://api.x.ai/v1/models";
+    const response = await fetch(verificationUrl, {
       headers: { Authorization: `Bearer ${payload.value.key}` },
       redirect: "error", signal: AbortSignal.timeout(15000),
     });
