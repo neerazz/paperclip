@@ -29,7 +29,7 @@ export interface RedactionOptions {
   preserveNotionUploadGrant?: boolean;
 }
 
-const SECRET_FIELD_NAME_PATTERN = String.raw`[A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth(?:_?token)?|token|authorization(?:[-_]?code)?|bearer|secrets?|passwd|passwords?|credentials?|jwt|private[-_]?key|cookie|connectionstring|browser[-_]?code|login[-_]?url)(?:[-_]?(?:value|header|prod(?:uction)?|dev(?:elopment)?|test|staging|primary|secondary))*`;
+const SECRET_FIELD_NAME_PATTERN = String.raw`[A-Za-z0-9_-]*(?:api[-_]?key|access[-_]?token|auth(?:_?token)?|token|authorization(?:[-_]?code)?|bearer|secrets?|passwd|passwords?|credentials?|jwt|private[-_]?key(?:[-_]?pem)?|cookie|connectionstring|browser[-_]?code|login[-_]?url)(?:[-_]?(?:value|header|prod(?:uction)?|dev(?:elopment)?|test|staging|primary|secondary))*`;
 const SECRET_FIELD_NAME_START = String.raw`(?<![A-Za-z0-9_-])`;
 
 const SECRET_PAYLOAD_KEY_RE = new RegExp(`^(?:${SECRET_FIELD_NAME_PATTERN})(?:_plain|_ref)?$`, "i");
@@ -1122,6 +1122,12 @@ function redactSensitiveTextCore(input: string): string {
     result = result.replace(
       /(\/api\/mcp\/foundry-runs\/)[A-Za-z0-9_-]{16,}/g,
       `$1${REDACTED_EVENT_VALUE}`,
+    );
+  }
+  if (result.includes("PRIVATE KEY-----")) {
+    result = result.replace(
+      /-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----[\s\S]*?(?:-----END \1PRIVATE KEY-----|$)/g,
+      REDACTED_EVENT_VALUE,
     );
   }
   if (AUTHORIZATION_WORD_HINT_RE.test(result)) {
