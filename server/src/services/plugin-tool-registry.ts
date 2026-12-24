@@ -36,6 +36,12 @@ import { logger } from "../middleware/logger.js";
  *
  * Example: `"acme.linear:search-issues"`
  */
+/**
+ * Budget for one plugin tool call. Plugin tools can wait on a slow local service
+ * (memory recall takes 8-25 s), so the general 30 s worker default is too short.
+ */
+export const PLUGIN_TOOL_RPC_TIMEOUT_MS = 60_000;
+
 export const TOOL_NAMESPACE_SEPARATOR = ":";
 
 // ---------------------------------------------------------------------------
@@ -434,7 +440,7 @@ export function createPluginToolRegistry(
         runContext,
       };
 
-      const result = await workerManager.call(dbId, "executeTool", rpcParams);
+      const result = await workerManager.call(dbId, "executeTool", rpcParams, PLUGIN_TOOL_RPC_TIMEOUT_MS);
 
       log.debug(
         {

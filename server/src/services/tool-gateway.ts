@@ -180,6 +180,7 @@ import {
   toolStdioCommandTemplates,
 } from "@paperclipai/db";
 import type { ToolRunContext } from "@paperclipai/plugin-sdk";
+import { PLUGIN_TOOL_RPC_TIMEOUT_MS } from "./plugin-tool-registry.js";
 import type {
   CreateToolMcpGateway,
   CreateToolMcpGatewayToken,
@@ -1137,10 +1138,13 @@ function sessionOpenerFromInvocation(invocation: { policyExplanation?: Record<st
   return typeof opener === "string" && opener ? opener : null;
 }
 
-function timeoutMs(value: number | undefined, tool?: ToolGatewayDescriptor) {
-  if (!Number.isFinite(value)) return tool?.providerType === "paperclip_github_chat"
-    ? GITHUB_BOT_TOOL_TIMEOUT_MS
-    : DEFAULT_TOOL_TIMEOUT_MS;
+export function timeoutMs(value: number | undefined, tool?: Pick<ToolGatewayDescriptor, "providerType">) {
+  if (!Number.isFinite(value)) {
+    if (tool?.providerType === "paperclip_github_chat") return GITHUB_BOT_TOOL_TIMEOUT_MS;
+    // Slightly longer than the worker's own limit, so its clearer error arrives first.
+    if (tool?.providerType === "paperclip_plugin") return PLUGIN_TOOL_RPC_TIMEOUT_MS + 1_000;
+    return DEFAULT_TOOL_TIMEOUT_MS;
+  }
   return Math.max(
     1,
     Math.min(60_000, Math.floor(value ?? DEFAULT_TOOL_TIMEOUT_MS)),
