@@ -1,4 +1,5 @@
 import { hasHermesGatewayTerminalStopProof } from "@paperclipai/hermes-paperclip-adapter/gateway/server";
+import type { AdapterExecutionResult } from "@paperclipai/adapter-utils";
 import { hasRequiredWorkspaceRecovery } from "./workspace-restore-recovery-state.js";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/pg-core";
@@ -40,6 +41,45 @@ export const CONVERSATION_CONTINUATION_POLICY = "continue_conversation_v1";
 
 export function hasConversationContinuationPolicy(result: Record<string, unknown> | null | undefined): boolean {
   return result?.workspaceRestoreFailure !== "restore_unsafe_archive" && !hasRequiredWorkspaceRecovery(result) && result?.conversationContinuation === CONVERSATION_CONTINUATION_POLICY;
+}
+
+/** OpenClaw's `agent.wait` answers `ok` only once the remote turn has ended by
+ * itself. A timeout, an error or a bare acceptance is not proof and keeps the hold. */
+function hasOpenClawGatewayCompletionProof(
+  result: Pick<AdapterExecutionResult, "exitCode" | "timedOut" | "errorMessage" | "resultJson">,
+): boolean {
+  return result.exitCode === 0 && !result.timedOut && !result.errorMessage && result.resultJson?.status === "ok";
+}
+
+/** A gateway turn that hands its task on (for example a reviewer requesting
+ * changes) is cancelled by that hand-off while it is still finishing remotely.
+ * There is no local process to stop, so the Stop stays `requested` until the
+ * gateway reports the end of the turn. Record that report: the turn finished and
+ * nothing is left to reconcile. It also retires a hold recorded in between. */
+export async function acknowledgeCompletedGatewayHandoff(
+  db: Db,
+  run: Pick<typeof heartbeatRuns.$inferSelect, "id" | "companyId" | "runtimeMode" | "status" | "errorCode" | "runnerProfileJson" | "resultJson">,
+  result: Pick<AdapterExecutionResult, "exitCode" | "timedOut" | "errorMessage" | "resultJson">,
+): Promise<boolean> {
+  if (run.runtimeMode !== "legacy" || run.status !== "cancelled" || run.errorCode !== "issue_reassigned"
+      || claimedAdapterType(run) !== "openclaw_gateway" || !hasOpenClawGatewayCompletionProof(result)
+      || run.resultJson?.workspaceRestoreFailure || hasRequiredWorkspaceRecovery(run.resultJson)) return false;
+  const acknowledged = await db.update(heartbeatRuns).set({
+    resultJson: sql`${heartbeatRuns.resultJson} || jsonb_build_object(
+      'conversationContinuation', ${CONVERSATION_CONTINUATION_POLICY}::text,
+      'executionCancellation', (${heartbeatRuns.resultJson}->'executionCancellation') || ${JSON.stringify({
+        state: "acknowledged", acknowledgedAt: new Date().toISOString(), proof: "gateway_completion_receipt",
+      })}::jsonb)`,
+    updatedAt: new Date(),
+  }).where(and(
+    eq(heartbeatRuns.id, run.id), eq(heartbeatRuns.companyId, run.companyId),
+    eq(heartbeatRuns.runtimeMode, "legacy"), eq(heartbeatRuns.status, "cancelled"),
+    eq(heartbeatRuns.errorCode, "issue_reassigned"),
+    sql`${heartbeatRuns.resultJson}->'executionCancellation'->>'state' = 'requested'`,
+    sql`${heartbeatRuns.resultJson}->'workspaceRestoreFailure' is null`,
+    sql`${heartbeatRuns.resultJson}->'workspaceRestoreRecovery' is null`,
+  )).returning({ id: heartbeatRuns.id });
+  return acknowledged.length > 0;
 }
 
 /** Persisted by the server when it claims the run, before remote provisioning. */

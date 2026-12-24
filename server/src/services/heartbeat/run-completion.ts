@@ -68,6 +68,7 @@ import { isWorkspaceValidationFailedRun, isWorkspaceValidationFailure, resolveWo
 import { isSecretProviderClientError } from "../../secrets/types.js";
 import { preserveWorkspaceRestoreRecoveryMetadataSql } from "../legacy-workspace-restore-recovery.js";
 import { cancellationResultJson, controllerLeaseLossCancellation, readRunCancellation } from "../run-cancellation.js";
+import { acknowledgeCompletedGatewayHandoff } from "../conversation-continuation.js";
 import { isGovernancePauseStop } from "../governance-pause-stop.js";
 import { CONTROLLER_LEASE_LOST_FAILURE_CODE, LegacyControllerLeaseLostError } from "../legacy-controller-lease.js";
 import { isOwnedAiConnectionSelectionRejection } from "../ai-connection-configuration-failure.js";
@@ -917,6 +918,13 @@ export function createHeartbeatRunCompletion(db: Db, dependencies: HeartbeatRunC
         await measureRunPhase("completion.cost", () => accountRunCost(db, run.id, budgetHooks)).catch((err) => {
           logger.error({ err, runId: run.id }, "Late run accounting queued for recovery");
         });
+        // The status is settled, but the gateway's own report that the turn ended
+        // is still the only proof that this hand-off left nothing to reconcile.
+        if (persistedRunWrite.run) {
+          await acknowledgeCompletedGatewayHandoff(db, persistedRunWrite.run, adapterResult).catch((err) => {
+            logger.warn({ err, runId: run.id }, "failed to acknowledge a completed gateway hand-off");
+          });
+        }
         logger.info(
           {
             runId: run.id,

@@ -28,6 +28,8 @@ import { createAgentIdentityRedactor } from "../agent-identity-redaction.js";
 import { UnresolvedWorkspaceBaseRefError } from "../workspace-runtime.js";
 import { LegacyControllerLeaseLostError } from "../legacy-controller-lease.js";
 import { requestedRunCancellation } from "../run-cancellation.js";
+import { terminalizeLegacyExecution } from "../legacy-execution-recovery.js";
+import { getExecutionBlocker } from "../execution-blocker.js";
 import { ProjectAccessDeniedError } from "../project-access-denial.js";
 import { REMOTE_WORKSPACE_SANDBOX_DISK_FULL, RemoteWorkspaceOperationError, RemoteWorkspaceOperationTimeoutError, RemoteWorkspacePreparationTimeoutError, RemoteWorkspaceRestoreError } from "../remote-workspace-transport.js";
 import { EnvironmentRunError, environmentRunOrchestrator } from "../environment-run-orchestrator.js";
@@ -726,6 +728,70 @@ describe.skipIf(!support.supported && !process.env.PAPERCLIP_TEST_DATABASE_URL)(
     expect(f.deps.updateRuntimeState).not.toHaveBeenCalled();
     expect(f.deps.releaseIssueExecutionAndPromote).not.toHaveBeenCalled();
     expect(f.deps.finalizeAgentStatus).not.toHaveBeenCalled();
+  });
+
+  describe("a gateway reviewer that hands its task back while its turn is still finishing", () => {
+    // Mirrors a review run: the reviewer's own "changes requested" update cancels
+    // the run, then OpenClaw reports the end of the turn a few seconds later.
+    async function handedBack(options: { adapterType?: string; errorCode?: string; result?: Record<string, unknown>; stored?: Record<string, unknown> } = {}) {
+      const f = await fixture({ runnerProfileJson: { adapterDispatch: { adapterType: options.adapterType ?? "openclaw_gateway" } } });
+      const [author] = await db.insert(agents).values({ companyId: f.run.companyId, name: "Author", adapterType: "codex_local" }).returning();
+      const [stageId, participantId] = [randomUUID(), randomUUID()];
+      const reviewer = { type: "agent", agentId: f.agent.id, userId: null };
+      const [task] = await db.insert(issues).values({ companyId: f.run.companyId, title: "Reviewed task", status: "in_review", assigneeAgentId: f.agent.id,
+        executionPolicy: { mode: "normal", commentRequired: true, stages: [{ id: stageId, type: "review", approvalsNeeded: 1, participants: [{ id: participantId, ...reviewer }] }] },
+        executionState: { status: "pending", currentStageId: stageId, currentStageIndex: 0, currentStageType: "review", currentParticipant: reviewer,
+          returnAssignee: { type: "agent", agentId: author!.id, userId: null }, completedStageIds: [], lastDecisionId: randomUUID(), lastDecisionOutcome: "changes_requested" },
+      }).returning();
+      const [stopped] = await db.update(heartbeatRuns).set({ status: "cancelled", errorCode: options.errorCode ?? "issue_reassigned", error: "Cancelled before issue reassignment",
+        startedAt: new Date(), finishedAt: new Date(), issueId: task!.id, contextSnapshot: { issueId: task!.id },
+        resultJson: { stopReason: "cancelled", reassignmentStopConfirmed: true, executionCancellation: { state: "requested", requestedAt: "2026-12-23T11:40:51.824Z" }, ...options.stored },
+      }).where(eq(heartbeatRuns.id, f.run.id)).returning();
+      Object.assign(f.input.adapterResult, { resultJson: { runId: f.run.id, status: "ok" } }, options.result);
+      // The stranded-work sweep and the reviewer's next wake both settle through here.
+      const settle = async () => terminalizeLegacyExecution({ db, run: await read(f.run.id), status: "cancelled", reconcileIfNeeded: true });
+      const blocker = () => getExecutionBlocker(db, f.run.companyId, task!.id);
+      return { ...f, task: task!, stopped: stopped!, settle, blocker };
+    }
+
+    it("lets the second review start once the gateway reports the turn ended", async () => {
+      const f = await handedBack();
+      await f.completion.completeRun(f.input);
+      expect(await read(f.run.id)).toMatchObject({ status: "cancelled", errorCode: "issue_reassigned", resultJson: {
+        reassignmentStopConfirmed: true, conversationContinuation: "continue_conversation_v1",
+        executionCancellation: { state: "acknowledged", proof: "gateway_completion_receipt", requestedAt: "2026-12-23T11:40:51.824Z" } } });
+      await f.settle();
+      expect(await db.select().from(issueRecoveryActions)).toEqual([]);
+      expect(await f.blocker()).toBeNull();
+      // The hand-off still owns the outcome: no completion side effects replay.
+      expect(f.deps.setWakeupStatus).not.toHaveBeenCalled();
+      expect(f.deps.releaseIssueExecutionAndPromote).not.toHaveBeenCalled();
+      expect(f.deps.finalizeAgentStatus).not.toHaveBeenCalled();
+    });
+
+    it("retires a hold recorded before the gateway reported the end", async () => {
+      const f = await handedBack();
+      await f.settle();
+      expect(await f.blocker()).toMatchObject({ runId: f.run.id, cause: "legacy_execution_requires_reconciliation" });
+      await f.completion.completeRun(f.input);
+      expect(await f.blocker()).toBeNull();
+    });
+
+    it.each([
+      ["the wait timed out", { result: { exitCode: 1, timedOut: true, resultJson: { status: "timeout" } } }],
+      ["the gateway reported an error", { result: { exitCode: 1, errorMessage: "failed", resultJson: { status: "error" } } }],
+      ["the gateway only accepted the turn", { result: { resultJson: { status: "accepted" } } }],
+      ["the result has no status", { result: { resultJson: {} } }],
+      ["the run was not a hand-off", { errorCode: "cancelled" }],
+      ["another adapter ran", { adapterType: "process" }],
+      ["workspace files still need repair", { stored: { workspaceRestoreFailure: "restore_unsafe_archive" } }],
+    ] as const)("keeps the hold when %s", async (_name, options) => {
+      const f = await handedBack(options);
+      await f.completion.completeRun(f.input);
+      expect((await read(f.run.id)).resultJson).toEqual(f.stopped.resultJson);
+      await f.settle();
+      expect(await f.blocker()).toMatchObject({ runId: f.run.id, cause: "legacy_execution_requires_reconciliation" });
+    });
   });
 
   it("retains native completion metadata when reconciliation already committed the same terminal status", async () => {
