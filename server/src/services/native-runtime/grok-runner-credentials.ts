@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { grokHomeHasUsableAuth, resolveManagedGrokHomeDir } from "@paperclipai/adapter-grok-local/server";
+import { CONFIGURED_ENVIRONMENT_KEYS, configuredEnvironment } from "../../vendor/paperclip-runner/index.js";
 import { readLocalAiCredentialFile } from "../local-ai-credential-file.js";
 
 /** Resolve credentials on the controller. Remote runtimes receive only the
@@ -15,7 +16,15 @@ export async function prepareGrokRunnerCredentials(input: {
   const environment = { ...input.environment };
   delete environment.PAPERCLIP_ACPX_GROK_AUTH_JSON_SECRET;
   const configuredHome = input.managedHome?.trim() || undefined;
+  // Drop the name with the value: the Runner refuses a configured name that
+  // has no value ("Invalid configured environment value").
+  const configuredNames = configuredEnvironment(environment)[CONFIGURED_ENVIRONMENT_KEYS];
   delete environment.GROK_HOME;
+  if (configuredNames !== undefined) {
+    environment[CONFIGURED_ENVIRONMENT_KEYS] = JSON.stringify(
+      (JSON.parse(configuredNames) as string[]).filter(name => name !== "GROK_HOME"),
+    );
+  }
   if (environment.XAI_API_KEY?.trim()) return { environment, home: null };
   delete environment.XAI_API_KEY;
   // Credential discovery belongs to the controller instance. Agent-supplied

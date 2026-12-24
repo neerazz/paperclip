@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { configuredEnvironment, configuredEnvironmentProjection, configuredSecretEnvironment } from "../../vendor/paperclip-runner/index.js";
 import { prepareGrokRunnerCredentials } from "./grok-runner-credentials.js";
 
 const { companyHome } = vi.hoisted(() => ({ companyHome: vi.fn() }));
@@ -30,5 +31,24 @@ describe("Grok runner company credentials", () => {
     await writeFile(join(root, "auth.json"), '{"private":"fixture"}', { mode: 0o600 });
     const value = await prepareGrokRunnerCredentials({ companyId: "test-company", remote: true, managedHome: root, environment: { GROK_HOME: "/untrusted", XAI_API_KEY: "" } });
     expect(value).toEqual({ home: root, environment: { PAPERCLIP_ACPX_GROK_AUTH_JSON_SECRET: '{"private":"fixture"}' } });
+  });
+  it.each([
+    ["subscription login", {}],
+    ["selected API key", { XAI_API_KEY: "selected" }],
+  ])("drops a configured GROK_HOME from the projection the Runner checks (%s)", async (_label, credentials) => {
+    const root = await home(); companyHome.mockReturnValue(join(root, "unused"));
+    await writeFile(join(root, "auth.json"), '{"private":"fixture"}', { mode: 0o600 });
+    const { environment } = await prepareGrokRunnerCredentials({ companyId: "test-company", remote: false, managedHome: root, environment: {
+      ...configuredEnvironmentProjection({ GROK_HOME: "/configured/grok-home", TASK_FLAG: "kept" }, ["GROK_HOME", "TASK_FLAG"]), ...credentials,
+    } });
+    expect(environment).not.toHaveProperty("GROK_HOME");
+    expect(configuredEnvironment(environment)).toMatchObject({ TASK_FLAG: "kept", PAPERCLIP_CONFIGURED_ENV_KEYS: '["TASK_FLAG"]' });
+    expect(configuredSecretEnvironment(environment)).toEqual([{ name: "TASK_FLAG", value: "kept" }]);
+  });
+  it("starts when GROK_HOME is the only configured variable", async () => {
+    const { environment } = await prepareGrokRunnerCredentials({ companyId: "test-company", remote: false, environment: {
+      ...configuredEnvironmentProjection({ GROK_HOME: "/configured/grok-home" }), XAI_API_KEY: "selected",
+    } });
+    expect(configuredEnvironment(environment)).toEqual({ PAPERCLIP_CONFIGURED_ENV_KEYS: "[]" });
   });
 });
